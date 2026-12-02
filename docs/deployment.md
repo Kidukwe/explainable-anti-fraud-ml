@@ -22,15 +22,18 @@ backup policy, retention и redaction логов. Prometheus/Grafana не обя
 curl. Запускайте команды из корня репозитория. По умолчанию стенд доступен на
 `127.0.0.1:18000`. Если порт занят, задайте `DEMO_PORT` перед запуском.
 
-- Предыдущий образ — `antifraud-demo:9e2a130` из коммита MLAF-7.
-- Новый образ — `antifraud-demo:86d70eb` из версии `main` на начало проверки.
+- Предыдущий образ — `antifraud-demo:<ID прогона>-9e2a130` из коммита MLAF-7.
+- Новый образ — `antifraud-demo:<ID прогона>-86d70eb` из версии `main` на начало проверки.
 
-Команды собирают два образа из зафиксированных коммитов. Временный Compose override
+Команды собирают два образа из зафиксированных коммитов. Теги получают общий
+уникальный префикс из имени временного каталога. Временный Compose override
 задаёт тег для сервиса `app`, сохраняя настройки и healthcheck из
 `docker-compose.yml`. Каждый запуск сверяет ID контейнерного образа с ID выбранного
 тега, ждёт статуса `healthy` и проверяет HTTP 200 от `/healthz`. Этот эндпоинт
-доступен без обученной модели. После прогона Compose удаляет тестовые контейнер
-и сеть, а оба образа остаются локально.
+доступен без обученной модели. После прогона Compose удаляет тестовый контейнер
+и сеть, а оба образа остаются локально. Если `down` завершится с ошибкой, скрипт
+выведет имя проекта и команду для ручной очистки из корня репозитория. При сбое
+прогона скрипт возвращает исходный код ошибки.
 
 ```bash
 bash <<'BASH'
@@ -38,11 +41,12 @@ set -euo pipefail
 
 old_rev=9e2a13042a217a02e57360d11cb01dfdac1e74e0
 new_rev=86d70ebd7b6cd410b886c018bcf7c784c4a01e76
-old_image=antifraud-demo:9e2a130
-new_image=antifraud-demo:86d70eb
 port=${DEMO_PORT:-18000}
 project=antifraud-rollback-$$
-tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/antifraud-rollback.XXXXXX")
+tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/antifraud-rollback.XXXXXXXXXXXX")
+run_id=${tmp_dir##*.}
+old_image="antifraud-demo:${run_id}-${old_rev:0:7}"
+new_image="antifraud-demo:${run_id}-${new_rev:0:7}"
 override="$tmp_dir/compose.yml"
 
 cat > "$override" <<'YAML'
@@ -57,11 +61,24 @@ compose() {
 }
 
 cleanup() {
-  compose "$old_image" down
-  rm -f "$override" "$tmp_dir/health.json"
-  rmdir "$tmp_dir"
+  local run_status=$1
+  local cleanup_status=0
+
+  compose "$old_image" down || {
+    cleanup_status=$?
+    printf 'Не удалось очистить Compose-проект %s.\n' "$project" >&2
+    printf 'APP_PORT=%q docker compose -p %q -f docker-compose.yml down\n' \
+      "$port" "$project" >&2
+  }
+  rm -f "$override" "$tmp_dir/health.json" || cleanup_status=$?
+  rmdir "$tmp_dir" || cleanup_status=$?
+
+  if (( run_status != 0 )); then
+    exit "$run_status"
+  fi
+  exit "$cleanup_status"
 }
-trap cleanup EXIT
+trap 'cleanup "$?"' EXIT
 
 git archive "$old_rev" | docker build --tag "$old_image" -
 git archive "$new_rev" | docker build --tag "$new_image" -
@@ -99,24 +116,24 @@ BASH
 
 ### Результат локального прогона
 
-27 ноября 2026, Apple Silicon, Linux ARM64 в локальной VM Lima. Вывод
-сокращён до этапов проверки и ответов сервиса. ID образов в вашем прогоне
-могут отличаться. ID на этапах `baseline` и `rollback` должны совпасть,
-а на этапе `update` — отличаться.
+2 декабря 2026, Apple Silicon, Linux ARM64 в локальной VM Lima. Вывод
+сокращён до этапов проверки и ответов сервиса. Префикс тегов и ID образов
+в вашем прогоне могут отличаться. ID на этапах `baseline` и `rollback` должны
+совпасть, а на этапе `update` — отличаться.
 
 ```text
 Docker Engine 29.10.1
-Docker Compose version v5.8.0
+Docker Compose version v5.8.1
 --- baseline ---
-image=antifraud-demo:9e2a130 id=sha256:dfb890503bef4ded18793dd7ef557c17f9d21cdf5df0ac201073b87b239c2b31 health=healthy
+image=antifraud-demo:g674Ui9c7GEh-9e2a130 id=sha256:62aa26f5048eb33b251dbf758b6124015a56366c2e27d4ef4742acf44de4965b health=healthy
 GET /healthz HTTP 200
 {"status":"ok","service":"antifraud"}
 --- update ---
-image=antifraud-demo:86d70eb id=sha256:938b1e0cd99b66caebdd74151cc162879213d239f73f45615d4291a10f30baf3 health=healthy
+image=antifraud-demo:g674Ui9c7GEh-86d70eb id=sha256:c71498ac76f00f2f992f95d2980faf84c26ba6b0e0c2f905672be31e27ad77a0 health=healthy
 GET /healthz HTTP 200
 {"status":"ok","service":"antifraud"}
 --- rollback ---
-image=antifraud-demo:9e2a130 id=sha256:dfb890503bef4ded18793dd7ef557c17f9d21cdf5df0ac201073b87b239c2b31 health=healthy
+image=antifraud-demo:g674Ui9c7GEh-9e2a130 id=sha256:62aa26f5048eb33b251dbf758b6124015a56366c2e27d4ef4742acf44de4965b health=healthy
 GET /healthz HTTP 200
 {"status":"ok","service":"antifraud"}
 ```
