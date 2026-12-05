@@ -12,13 +12,34 @@
 
 ## Как повторить прогон
 
-Из корня репозитория положить закреплённый ноутбук по пути
-`artifacts/fdh-source/SimulatedDataset.ipynb` и сверить SHA-256 с manifest.
-При расхождении остановить прогон и проверить источник файла. Окружение
-проверенного запуска — macOS arm64, Python 3.12.11, NumPy 2.5.4 и pandas 2.3.3.
+Запускать из корня своей рабочей копии `ozon-antifraud` на ветке
+`feature/MLAF-12-fdh-smoke`. Скрипт определяет `PROJECT_ROOT` по расположению
+самого `fdh_smoke.py`, поэтому ищет ноутбук внутри этой же копии репозитория.
+`artifacts/` игнорируется Git, поэтому после клонирования ноутбук нужно
+получить отдельно. Он содержит авторский генератор, который создаст CSV локально.
+
+Если ноутбука ещё нет, из корня рабочей копии выполнить:
 
 ```bash
-shasum -a 256 artifacts/fdh-source/SimulatedDataset.ipynb
+mkdir -p artifacts/fdh-source
+curl --fail --location --silent --show-error \
+  https://raw.githubusercontent.com/Fraud-Detection-Handbook/fraud-detection-handbook/81cf7d1714bb7b2f5b496407d9055d91dc68dc25/Chapter_3_GettingStarted/SimulatedDataset.ipynb \
+  --output artifacts/fdh-source/SimulatedDataset.ipynb
+```
+
+Перед запуском проверить SHA-256. При расхождении остановиться и проверить
+источник файла. Окружение проверенного запуска — macOS arm64, Python 3.12.11,
+NumPy 2.5.4 и pandas 2.3.3.
+
+```bash
+shasum -a 256 -c <<'EOF'
+3906c03740e37ecf1606f548fa937a2e8664127f76a54edad43d1bd64e9a731b  artifacts/fdh-source/SimulatedDataset.ipynb
+EOF
+```
+
+Когда проверка выведет `OK`, запустить:
+
+```bash
 uv sync --frozen --python 3.12.11 --extra ml
 uv run --frozen --extra ml python src/antifraud/data/fdh_smoke.py --output artifacts/mlaf-12-smoke/run-1.csv
 uv run --frozen --extra ml python src/antifraud/data/fdh_smoke.py --output artifacts/mlaf-12-smoke/run-2.csv
@@ -37,5 +58,25 @@ shasum -a 256 artifacts/mlaf-12-smoke/run-1.csv artifacts/mlaf-12-smoke/run-2.cs
 операций Python и NumPy получают seed из `CUSTOMER_ID`. При добавлении fraud
 источником seed служит номер дня симуляции. Скрипт сохраняет эти правила.
 
-Полный набор оформляется отдельным manifest после согласования способа
-получения. Результат малого прогона проверяет Илья.
+## Полная конфигурация
+
+Для локальной генерации используем параметры большого примера из авторского
+ноутбука: 5000 клиентов, 10 000 терминалов, 183 дня и радиус 5. Дата начала
+остаётся авторской, `2018-04-01`. После проверки ноутбука и установки
+окружения по инструкции выше выполни два запуска из корня репозитория:
+
+```bash
+.venv/bin/python src/antifraud/data/fdh_smoke.py \
+  --n-customers 5000 --n-terminals 10000 --nb-days 183 --r 5 \
+  --output artifacts/mlaf-12-full-2026-12-05/run-1.csv
+.venv/bin/python src/antifraud/data/fdh_smoke.py \
+  --n-customers 5000 --n-terminals 10000 --nb-days 183 --r 5 \
+  --output artifacts/mlaf-12-full-2026-12-05/run-2.csv
+cmp artifacts/mlaf-12-full-2026-12-05/run-1.csv artifacts/mlaf-12-full-2026-12-05/run-2.csv
+shasum -a 256 artifacts/mlaf-12-full-2026-12-05/run-{1,2}.csv
+```
+
+Сверь хеши с [манифестом полной генерации](data-manifest-full.json).
+[Отчёт полной генерации](validation-report-full.md) фиксирует схему, сводки
+по временным окнам и ограничения. Способ получения и окна подтверждает Илья
+при приёмке MLAF-12.

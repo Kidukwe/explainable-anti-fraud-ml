@@ -1,9 +1,10 @@
-"""Generate a small FDH dataset from the local author notebook."""
+"""Generate a synthetic FDH dataset from the local author notebook."""
 
 import argparse
 import ast
 import hashlib
 import json
+import math
 import random
 import sys
 import time
@@ -62,7 +63,17 @@ def load_fdh_functions(notebook_bytes: bytes) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="Path to a new CSV file.")
+    parser.add_argument("--n-customers", type=int, default=50, help="Number of customers.")
+    parser.add_argument("--n-terminals", type=int, default=30, help="Number of terminals.")
+    parser.add_argument("--nb-days", type=int, default=7, help="Number of simulated days.")
+    parser.add_argument("--r", type=float, default=30, help="Radius of available terminals.")
     args = parser.parse_args()
+    if min(args.n_customers, args.n_terminals, args.nb_days) < 1:
+        parser.error("--n-customers, --n-terminals and --nb-days must be positive")
+    if args.nb_days > 1 and (args.n_customers < 3 or args.n_terminals < 2):
+        parser.error("Multi-day fraud scenarios require at least 3 customers and 2 terminals")
+    if not math.isfinite(args.r) or args.r <= 0:
+        parser.error("--r must be positive and finite")
     if args.output.exists():
         parser.error(f"Output already exists: {args.output}")
     if not NOTEBOOK.is_file():
@@ -75,7 +86,10 @@ def main() -> None:
 
     # Keep the upstream date default and seed rules.
     customers, terminals, transactions = fdh["generate_dataset"](
-        n_customers=50, n_terminals=30, nb_days=7, r=30
+        n_customers=args.n_customers,
+        n_terminals=args.n_terminals,
+        nb_days=args.nb_days,
+        r=args.r,
     )
     print(f"Before labeling: {transactions.shape}")
     transactions = fdh["add_frauds"](customers, terminals, transactions)
@@ -97,7 +111,8 @@ def main() -> None:
             float_format="%.2f",
         )
     print(f"CSV: {args.output.resolve()}")
-    print(f"CSV SHA-256: {hashlib.sha256(args.output.read_bytes()).hexdigest()}")
+    with args.output.open("rb") as output:
+        print(f"CSV SHA-256: {hashlib.file_digest(output, 'sha256').hexdigest()}")
 
 
 if __name__ == "__main__":
