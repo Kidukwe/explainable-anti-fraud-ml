@@ -22,7 +22,7 @@ uv run --frozen --extra ml python -m antifraud.models.train_historical_catboost 
   --output artifacts/mlaf-24-catboost-v1
 ```
 
-CLI проверяет SHA-256 и число строк CSV по манифесту MLAF-12, отсутствие дублей `TRANSACTION_ID`, валидность `TX_AMOUNT`, созревание меток перед validation/test и совпадение контрольных метрик MLAF-4 и MLAF-13 (Конфигурация `A`). Повторная сборка требует нового `--output`.
+CLI проверяет SHA-256 и число строк CSV по манифесту MLAF-12, отсутствие дублей `TRANSACTION_ID`, валидность `TX_AMOUNT`, созревание меток перед validation/test, совместимость и целостность переданных контрольных моделей и совпадение контрольных метрик MLAF-4 и MLAF-13 (Конфигурация `A`). Повторная сборка требует нового `--output`.
 
 ## Конфигурации признаков и защита от утечек
 
@@ -152,7 +152,7 @@ shap_payload = bundle.explain_raw_margin(scored["raw_features"])
 
 ## Проверки
 
-- Загрузка `model.cbm` и `feature_schema.json`, сравнение `predict_batch` и `score_operation` на всех 229 411 строках `validation` и 517 457 строках `test`: допуск `1e-12` пройден.
+- Загрузка `model.cbm` и `feature_schema.json`, сравнение пакетных предсказаний до и после загрузки на всех 229 411 строках `validation` и 517 457 строках `test`: допуск `1e-12` пройден. Отдельно `score_operation` сравнили с пакетными предсказаниями на пяти контрольных validation-операциях с тем же допуском.
 - Проверка нативного CatBoost `ShapValues` на `raw_margin` для 5 контрольных validation-операций (включая пропуск `customer_tx_amount_mean_7d` и ненулевой `terminal_fraud_count_30d`): максимальная ошибка аддитивности `7.99e-15` (допуск `1e-8`).
 - Повторный полный прогон на `run-2.csv` (`catboost-hist-c-v1-55a1f3cc5a7a`, SHA-256 модели `3c9a5d44d9aea54f779f46bf9f8f72ec0c211ab13fe1386b3032b67dfa3ace22`): `feature_schema.json`, `metrics.json` и `verification.json` совпали побайтно с первым прогоном (`catboost-hist-c-v1-6944c0f96fdc`, SHA-256 модели `a97b9fb7648e8348575b7073558d609380c30dd0a860cad23fbc9cd0b102d703`, схемы `91d54c5ce7d855194eb4268fe580cd3470816228042bc4237fbe94bb54e4553f`), а score и SHAP-вклады 5 контрольных примеров совпали побитно (хеши `.cbm` различаются метаданными обучения CatBoost).
 - Проверены unit/contract-тесты (`ruff check .`, `ruff format --check .`, `pytest`, `git diff --check`).

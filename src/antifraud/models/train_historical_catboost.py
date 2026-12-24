@@ -27,6 +27,7 @@ from antifraud.models.baseline_bundle import (
     load_baseline_bundle,
     sha256_file,
 )
+from antifraud.models.catboost_bundle import load_catboost_bundle
 from antifraud.models.historical_catboost_bundle import (
     MODEL_FORMAT,
     load_historical_catboost_bundle,
@@ -221,9 +222,7 @@ def _check_control_references(
         }
 
     if control_catboost_directory is not None:
-        control_manifest = read_json(control_catboost_directory / "manifest.json")
-        if control_manifest["dataset_version"] != dataset_version:
-            raise ValueError("Control CatBoost bundle dataset_version mismatch")
+        control = load_catboost_bundle(control_catboost_directory, dataset_version=dataset_version)
         control_metrics = read_json(control_catboost_directory / "metrics.json")
         for name in ("validation", "test"):
             saved = control_metrics[name]["catboost"]
@@ -235,7 +234,7 @@ def _check_control_references(
                 actual["average_precision"], saved["average_precision"], rtol=0, atol=1e-12
             )
         controls["control_catboost"] = {
-            "model_version": control_manifest["model_version"],
+            "model_version": control.model_version,
             "status": "MLAF-13 Draft PR #14 candidate verified identical on Config A",
         }
     return controls
