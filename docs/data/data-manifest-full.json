@@ -1,0 +1,83 @@
+{
+  "task": "MLAF-12",
+  "stage": "full",
+  "status": "verified_locally",
+  "run_date": "2026-12-05",
+  "source": {
+    "repository": "https://github.com/Fraud-Detection-Handbook/fraud-detection-handbook",
+    "commit": "81cf7d1714bb7b2f5b496407d9055d91dc68dc25",
+    "path": "Chapter_3_GettingStarted/SimulatedDataset.ipynb",
+    "local_path": "artifacts/fdh-source/SimulatedDataset.ipynb",
+    "code_license": "GPLv3",
+    "sha256": "3906c03740e37ecf1606f548fa937a2e8664127f76a54edad43d1bd64e9a731b"
+  },
+  "parameters": {
+    "n_customers": 5000,
+    "n_terminals": 10000,
+    "nb_days": 183,
+    "start_date": "2018-04-01",
+    "r": 5
+  },
+  "randomness": {
+    "upstream_customer_profile_seed": 0,
+    "upstream_terminal_profile_seed": 1,
+    "upstream_transaction_seed_source": "CUSTOMER_ID",
+    "upstream_fraud_seed_source": "simulation_day",
+    "run_overrides": {}
+  },
+  "environment": {
+    "platform": "macOS arm64",
+    "python": "3.12.11",
+    "numpy": "2.5.4",
+    "pandas": "2.3.3"
+  },
+  "working_directory": ".",
+  "command": ".venv/bin/python src/antifraud/data/fdh_smoke.py --n-customers 5000 --n-terminals 10000 --nb-days 183 --r 5 --output <output_file>",
+  "canonical_output": {
+    "format": "CSV",
+    "column_order": [
+      "TRANSACTION_ID",
+      "TX_DATETIME",
+      "CUSTOMER_ID",
+      "TERMINAL_ID",
+      "TX_AMOUNT",
+      "TX_TIME_SECONDS",
+      "TX_TIME_DAYS",
+      "TX_FRAUD",
+      "TX_FRAUD_SCENARIO"
+    ],
+    "row_order": ["TX_DATETIME ASC", "TRANSACTION_ID ASC"],
+    "serialization": {
+      "encoding": "UTF-8",
+      "line_ending": "LF",
+      "header": true,
+      "index": false,
+      "datetime_format": "%Y-%m-%d %H:%M:%S",
+      "float_format": "%.2f"
+    }
+  },
+  "runs": [
+    {
+      "run": 1,
+      "output_file": "artifacts/mlaf-12-full-2026-12-05/run-1.csv",
+      "log_file": "artifacts/mlaf-12-full-2026-12-05/run-1.log",
+      "sha256": "4f04feb3195e896df50f5047020dfbc54592345ed3bf4f064f2e9d6ca2e6153e",
+      "rows": 1754155,
+      "period_start": "2018-04-01T00:00:31",
+      "period_end": "2018-09-30T23:59:57",
+      "fraud_count": 14681,
+      "scenario_counts": {"0": 1739474, "1": 973, "2": 9077, "3": 4631}
+    },
+    {
+      "run": 2,
+      "output_file": "artifacts/mlaf-12-full-2026-12-05/run-2.csv",
+      "log_file": "artifacts/mlaf-12-full-2026-12-05/run-2.log",
+      "sha256": "4f04feb3195e896df50f5047020dfbc54592345ed3bf4f064f2e9d6ca2e6153e",
+      "rows": 1754155,
+      "period_start": "2018-04-01T00:00:31",
+      "period_end": "2018-09-30T23:59:57",
+      "fraud_count": 14681,
+      "scenario_counts": {"0": 1739474, "1": 973, "2": 9077, "3": 4631}
+    }
+  ]
+}
