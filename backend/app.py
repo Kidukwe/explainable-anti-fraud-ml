@@ -13,7 +13,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from antifraud.models.baseline_bundle import load_baseline_bundle
 from backend.errors import (
     error_response,
     internal_error_handler,
@@ -41,15 +40,25 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
     async def lifespan(application: FastAPI):
         path = snapshot_path if snapshot_path is not None else os.getenv("OPERATIONS_SNAPSHOT_PATH")
         application.state.operations = await run_in_threadpool(SnapshotCache.load, path)
-        bundle_path = os.getenv("BASELINE_BUNDLE_PATH")
+        application.state.history = None
+
+        csv_path = os.getenv("HISTORY_CSV_PATH")
+        bundle_path = os.getenv("CATBOOST_BUNDLE_PATH")
         snapshot = application.state.operations.snapshot
-        if bundle_path and snapshot is not None:
+
+        if csv_path and bundle_path and snapshot is not None:
             try:
-                application.state.bundle = await run_in_threadpool(
-                    load_baseline_bundle,
+                history, bundle = await run_in_threadpool(
+                    load_catboost_runtime,
+                    Path(csv_path),
                     Path(bundle_path),
-                    dataset_version=snapshot.dataset_version,
                 )
+
+                if bundle.dataset_version != snapshot.dataset_version:
+                    raise ValueError("Snapshot и модель относятся к разным CSV")
+
+                application.state.history = history
+                application.state.bundle = bundle
             except OSError:
                 application.state.bundle_error = "model_unavailable"
             except (ValueError, KeyError, TypeError, OverflowError):
@@ -60,12 +69,14 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
             application.state.operations = SnapshotCache()
             application.state.bundle = None
             application.state.bundle_error = "model_unavailable"
+            application.state.history = None
 
     application = FastAPI(
         title="Ozon Anti-Fraud — учебный проект", version="0.1.0", lifespan=lifespan
     )
     application.state.operations = SnapshotCache()
     application.state.bundle = None
+    application.state.history = None
     application.state.bundle_error = "model_unavailable"
     application.add_exception_handler(RequestValidationError, validation_error_handler)
     application.add_exception_handler(Exception, internal_error_handler)
@@ -162,8 +173,15 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
                 message="Операция не найдена",
             )
         bundle = request.app.state.bundle
-        if operation is not None and bundle is not None:
-            score = bundle.predict_score(operation.amount)
+        history = request.app.state.history
+
+        if operation is not None and bundle is not None and history is not None:
+            result = await run_in_threadpool(
+                bundle.score_operation,
+                history,
+                operation_id=operation.operation_id,
+            )
+            score = result["score"]
             return PredictionResponse(
                 operation_id=operation.operation_id,
                 request_id=request_id(request),
@@ -197,6 +215,24 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
         "/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="dashboard"
     )
     return application
+
+
+def load_catboost_runtime(csv_path: Path, bundle_path: Path):
+    import pandas as pd
+
+    from antifraud.models.baseline_bundle import sha256_file
+    from antifraud.models.historical_catboost_bundle import (
+        load_historical_catboost_bundle,
+    )
+
+    dataset_version = sha256_file(csv_path)
+    history = pd.read_csv(csv_path, parse_dates=["TX_DATETIME"])
+    bundle = load_historical_catboost_bundle(
+        bundle_path,
+        dataset_version=dataset_version,
+    )
+
+    return history, bundle
 
 
 app = create_app()

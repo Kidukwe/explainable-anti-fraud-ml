@@ -1,4 +1,4 @@
-"""HTTP, snapshot cache and baseline inference behavior."""
+"""HTTP, snapshot cache and CatBoost inference behavior."""
 
 import hashlib
 import json
@@ -217,8 +217,8 @@ def test_prediction_looks_up_operation_in_snapshot(tmp_path):
         (
             json.dumps(
                 {
-                    "model_format": "logistic-regression-json-v1",
-                    "feature_schema_version": "fdh-amount-v1",
+                    "model_format": "catboost-cbm-v1",
+                    "feature_schema_version": "fdh-historical-v1",
                     "dataset_version": "different-snapshot",
                 }
             ),
@@ -228,13 +228,23 @@ def test_prediction_looks_up_operation_in_snapshot(tmp_path):
     ids=["missing-file", "damaged-json", "incompatible-dataset"],
 )
 def test_bundle_load_failure_keeps_api_available(tmp_path, monkeypatch, manifest, expected_code):
+    pytest.importorskip("pandas")
+    pytest.importorskip("catboost")
+
     snapshot_path = tmp_path / "operations.json"
     write_snapshot(snapshot_path)
     bundle_path = tmp_path / "bundle"
     bundle_path.mkdir()
     if manifest is not None:
         (bundle_path / "manifest.json").write_text(manifest, encoding="utf-8")
-    monkeypatch.setenv("BASELINE_BUNDLE_PATH", str(bundle_path))
+    csv_path = tmp_path / "history.csv"
+    csv_path.write_text(
+        "TRANSACTION_ID,TX_DATETIME,TX_AMOUNT,CUSTOMER_ID,TERMINAL_ID,TX_FRAUD\n"
+        "10,2026-01-01 10:00:00,0,1,1,0\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HISTORY_CSV_PATH", str(csv_path))
+    monkeypatch.setenv("CATBOOST_BUNDLE_PATH", str(bundle_path))
 
     with TestClient(create_app(snapshot_path=str(snapshot_path))) as client:
         assert client.get("/healthz").status_code == 200
@@ -244,35 +254,57 @@ def test_bundle_load_failure_keeps_api_available(tmp_path, monkeypatch, manifest
         assert str(bundle_path) not in response.text
 
 
-def test_loaded_bundle_serves_scores_and_reports_ready(tmp_path, monkeypatch):
+def test_loaded_bundle_serves_scores_and_reports_ready(
+    tmp_path, monkeypatch, historical_bundle_directory
+):
+    from antifraud.models.historical_catboost_bundle import load_historical_catboost_bundle
+
+    csv_path = tmp_path / "history.csv"
+    csv_path.write_text(
+        "TRANSACTION_ID,TX_DATETIME,TX_AMOUNT,CUSTOMER_ID,TERMINAL_ID,TX_FRAUD\n"
+        "2,2018-05-01 10:00:00,20,10,20,1\n"
+        "10,2018-05-10 10:00:00,280,10,20,0\n",
+        encoding="utf-8",
+    )
+    dataset_version = hashlib.sha256(csv_path.read_bytes()).hexdigest()
     snapshot_path = tmp_path / "operations.json"
-    snapshot = write_snapshot(snapshot_path)
-    snapshot["items"][1]["amount"] = 100
+    snapshot = write_snapshot(snapshot_path, version=dataset_version)
+    for row, event_time, amount in zip(
+        snapshot["items"],
+        ["2018-05-01T10:00:00", "2018-05-10T10:00:00"],
+        [20, 280],
+        strict=True,
+    ):
+        row.update(event_time=event_time, amount=amount, customer_id="10", terminal_id="20")
     snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
 
-    bundle_path = tmp_path / "bundle"
-    bundle_path.mkdir()
-    model = b'{"coefficient": 0.01, "intercept": 0}'
-    (bundle_path / "model.json").write_bytes(model)
-    manifest = {
-        "model_format": "logistic-regression-json-v1",
-        "feature_schema_version": "fdh-amount-v1",
-        "dataset_version": snapshot["dataset_version"],
-        "model_version": "test-logreg",
-        "decision_rule": "score >= threshold",
-        "features": ["TX_AMOUNT"],
-        "positive_class": 1,
-        "threshold": 0.6,
-        "model_sha256": hashlib.sha256(model).hexdigest(),
+    manifest_path = historical_bundle_directory / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["dataset_version"] = dataset_version
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    bundle = load_historical_catboost_bundle(
+        historical_bundle_directory, dataset_version=dataset_version
+    )
+    expected_scores = {
+        operation_id: bundle.predict_score(
+            {
+                "TX_AMOUNT": amount,
+                "customer_tx_count_24h": 0,
+                "customer_tx_amount_mean_7d": None,
+                "terminal_tx_count_24h": 0,
+                "terminal_fraud_count_30d": fraud_count,
+            }
+        )
+        for operation_id, amount, fraud_count in [("2", 20, 0), ("10", 280, 1)]
     }
-    (bundle_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    monkeypatch.setenv("BASELINE_BUNDLE_PATH", str(bundle_path))
+    monkeypatch.setenv("HISTORY_CSV_PATH", str(csv_path))
+    monkeypatch.setenv("CATBOOST_BUNDLE_PATH", str(historical_bundle_directory))
 
     with TestClient(create_app(snapshot_path=str(snapshot_path))) as client:
         readiness = client.get("/readyz")
         assert readiness.status_code == 200
         assert readiness.json() == {"status": "ready"}
-        for operation_id, expected in [("2", 0.5), ("10", 0.7310585786300049)]:
+        for operation_id, expected in expected_scores.items():
             response = client.post("/api/v1/predict", json={"operation_id": operation_id})
             assert response.status_code == 200
             result = PredictionResponse.model_validate(response.json())
