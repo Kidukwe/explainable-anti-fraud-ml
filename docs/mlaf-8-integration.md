@@ -134,7 +134,7 @@ curl -i -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8000/api/v1
 curl -i -H 'Content-Type: application/json' -d '{"operation_id":"456"}' http://127.0.0.1:8000/api/v1/predict
 ```
 
-Ожидаются 503 dataset_unavailable, 422 validation_error и 503 model_unavailable.
+Ожидаются 503 dataset_unavailable, 422 validation_error и 503 dataset_unavailable.
 Для проверки с моделью остановить этот сервер и запустить следующий сценарий.
 
 ## Локальный запуск backend с CatBoost
@@ -188,39 +188,8 @@ curl -i http://127.0.0.1:8000/api/v1/operations
 Автоматическая сверка пяти операций выполняется во втором терминале:
 
 ```bash
-uv run --frozen --extra ml python - <<'PY'
-import json
-from pathlib import Path
-from urllib.request import Request, urlopen
-
-bundle_path = Path("artifacts/mlaf-24-catboost-v1")
-manifest = json.loads((bundle_path / "manifest.json").read_text(encoding="utf-8"))
-verification = json.loads((bundle_path / "verification.json").read_text(encoding="utf-8"))
-tolerance = verification["score_absolute_tolerance"]
-
-for example in verification["examples"]:
-    operation_id = example["operation_id"]
-    request = Request(
-        "http://127.0.0.1:8000/api/v1/predict",
-        data=json.dumps({"operation_id": operation_id}).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urlopen(request, timeout=60) as response:
-        assert response.status == 200
-        result = json.load(response)
-        assert result["request_id"] == response.headers["X-Request-ID"]
-
-    assert result["operation_id"] == operation_id
-    difference = abs(result["score"] - example["expected_score"])
-    assert difference <= tolerance, f"Score не совпал для ID {operation_id}"
-    for field in ("threshold", "model_version", "feature_schema_version", "dataset_version"):
-        assert result[field] == manifest[field], f"Не совпало поле {field}"
-    assert (result["score"] >= result["threshold"]) == example["expected_decision"]
-    print(f"PASS ID={operation_id}, score={result['score']:.15f}, diff={difference:.3g}")
-
-print("Все пять контрольных операций проверены.")
-PY
+uv run --frozen --extra ml python scripts/verify_inference.py \
+  --bundle artifacts/mlaf-24-catboost-v1
 ```
 
 Дополнительно проверить неизвестный ID и неверное тело запроса:
@@ -258,13 +227,13 @@ score при недоступном XAI с явными shap/llm unavailable и 
 Решение для неё равно true, как в expected_decision.
 Равенство и разница проверялись до округления вывода.
 
-После адаптации тестов backend под CatBoost локально прошли 77 тестов
+После исправлений независимого review локально прошли 117 тестов
 в окружении с ML extra, Ruff, форматирование и git diff --check.
 В тестах используется маленький бандл из tests/conftest.py и временные файлы.
 
-В отдельном базовом окружении без ML extra прошли 61 тест и 11 пропусков
+В отдельном базовом окружении без ML extra прошли 73 теста и 39 пропусков
 ML-проверок. В CI job quality проверяет базовое окружение, а job ml-integration
-устанавливает ML extra и выполняет все 77 тестов, включая загрузку CatBoost
+устанавливает ML extra и выполняет все 117 тестов, включая загрузку CatBoost
 и HTTP-инференс. Оба режима используют зафиксированные зависимости uv.lock.
 
 ```bash
@@ -283,3 +252,33 @@ git diff --check
 HTTP-прогона и получить независимое review. Обязательные CI-проверки должны
 пройти на итоговом коммите. Завершение всей MLAF-8 также требует отдельной
 совместной проверки цепочки API → UI.
+
+
+## Защита по результатам независимого review
+
+До readiness проверяется весь CSV: обязательные столбцы, уникальные числовые ID,
+даты до секунды без timezone, конечные неотрицательные суммы и бинарный TX_FRAUD.
+Все пять полей каждой операции snapshot должны точно совпадать с CSV.
+Несоответствие закрывает доступ к этому snapshot и даёт 503 dataset_unavailable.
+Пока используется полный offline CSV с метками: отсутствие TX_FRAUD не поддерживается,
+но отклоняется при старте вместо 500 при оценке. Поддержку отдельных немаркированных
+операций и оптимизацию повторной проверки истории нужно согласовать с MLAF-24.
+
+Readiness возвращает текущую причину: dataset_unavailable, model_unavailable или
+model_incompatible. Отсутствие ML extra и повреждение CatBoost не отключают healthz.
+Версии бандла должны быть непустыми строками; задержка меток manifest и схемы
+должна равняться семи дням, как в согласованной конфигурации MLAF-24.
+Это защитная проверка API, а не изменение алгоритма признаков или ML-бандла.
+
+Сумма в snapshot принимается только как JSON-число: boolean и строки запрещены.
+Некорректная UTF-8 кодировка даёт HTTP 400 в ErrorResponse с request_id.
+Ошибки логируются с request_id, кодом и статусом, неожиданные исключения — также
+с типом исключения. На INFO пишется завершение запроса; тела и записи CSV не логируются.
+
+CLI проверки и сборки snapshot требуют ровно пять уникальных контрольных ID.
+Пустой или повторяющийся набор отклоняется до HTTP-запросов.
+
+
+После правок повторно загружены настоящий CSV на 1 754 155 строк и локальный
+бандл catboost-hist-c-v1-1fae984dc282: readiness 200, все пять контрольных
+операций совпали с verification.json с абсолютной разницей score 0.

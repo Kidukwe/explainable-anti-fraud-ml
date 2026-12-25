@@ -2,7 +2,7 @@
 
 Уже работает: GET /healthz → 200 {status: ok, service: antifraud};
 GET /readyz → 200 {status: ready} при загруженных данных и совместимом бандле,
-иначе 503 {status: not_ready, reason: model_not_implemented};
+иначе 503 {status: not_ready, reason: dataset_unavailable / model_unavailable / model_incompatible};
 GET /api/v1/metrics → 503 {status: not_available, metrics: null, reason: evaluation_not_run}.
 GET / → operational dashboard; /docs и /openapi.json → реальный контракт.
 Liveness контейнера использует /healthz. Readiness зависит от загрузки данных и модели.
@@ -650,3 +650,22 @@ offline → API → UI проверяются в MLAF-8.
 
 Текущие источник данных, модель, схема признаков, порог и режим одиночной
 оценки описаны в руководстве MLAF-8 и манифесте фактически загруженного бандла.
+
+
+### Уточнения MLAF-8 по независимому review
+
+Перед готовностью API валидирует полный CSV и точное соответствие полей snapshot:
+operation_id, event_time, amount, customer_id, terminal_id. Ошибки данных,
+неизвестные ID в самом snapshot и отсутствие обязательного TX_FRAUD при загрузке
+дают 503 dataset_unavailable; такой snapshot не выдаётся как доступная очередь.
+Невалидная модель или метаданные дают model_incompatible; отсутствие модели или
+ML-зависимостей — model_unavailable. Readiness возвращает актуальную причину.
+
+Для текущей конфигурации MLAF-24 задержка меток в manifest и feature_schema
+должна быть целым числом 7. Несоответствие блокирует загрузку до согласования
+с владельцем MLAF-24. Формат для новых операций без метки пока не принят:
+API использует полный offline CSV с бинарными метками, не подставляет выдуманные метки.
+
+amount принимает JSON-числа, включая 0, но не boolean и не строки.
+Невалидная UTF-8 кодировка тела: HTTP 400, ErrorResponse с кодом invalid_request.
+Ошибки содержат request_id для сопоставления с журналом backend.

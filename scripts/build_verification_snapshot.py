@@ -6,11 +6,11 @@ from pathlib import Path
 
 from antifraud.models.baseline_bundle import sha256_file
 from backend.operations import OperationSnapshot
+from backend.verification import load_controls
 
 
 def load_operation_ids(verification_path: Path) -> list[str]:
-    verification = json.loads(verification_path.read_text(encoding="utf-8"))
-    return [example["operation_id"] for example in verification["examples"]]
+    return [example.operation_id for example in load_controls(verification_path).examples]
 
 
 def find_csv_rows(csv_path: Path, operation_ids: list[str]) -> list[dict[str, str]]:
@@ -67,7 +67,7 @@ def build_verification_snapshot(csv_path: Path, bundle_path: Path, output_path: 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Собрать snapshot для проверки baseline через API."
+        description="Собрать snapshot для проверки CatBoost через API."
     )
     parser.add_argument("--csv", type=Path, required=True, help="Путь к исходному CSV")
     parser.add_argument("--bundle", type=Path, required=True, help="Папка бандла")

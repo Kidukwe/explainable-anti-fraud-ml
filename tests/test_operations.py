@@ -16,7 +16,7 @@ def test_liveness_is_independent_of_model() -> None:
 def test_readiness_does_not_claim_missing_model_is_ready() -> None:
     response = client.get("/readyz")
     assert response.status_code == 503
-    assert response.json()["reason"] == "model_not_implemented"
+    assert response.json()["reason"] == "dataset_unavailable"
 
 
 def test_metrics_are_absent_instead_of_fabricated() -> None:
@@ -51,7 +51,7 @@ def test_prediction_returns_503_without_model() -> None:
     assert response.status_code == 503
 
     body = response.json()
-    assert body["error"]["code"] == "model_unavailable"
+    assert body["error"]["code"] == "dataset_unavailable"
     assert isinstance(body["request_id"], str)
     assert body["request_id"]
     assert "score" not in body

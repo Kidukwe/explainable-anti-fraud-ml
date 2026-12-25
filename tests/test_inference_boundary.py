@@ -60,7 +60,7 @@ def test_model_absence_never_becomes_a_cached_success(client):
     for response in (first, second):
         assert response.status_code == 503
         body = ErrorResponse.model_validate(response.json())
-        assert body.error.code == "model_unavailable"
+        assert body.error.code == "dataset_unavailable"
         assert body.request_id == response.headers["X-Request-ID"]
         assert response.headers["Cache-Control"] == "no-store"
         assert "score" not in response.json()
@@ -206,7 +206,7 @@ def test_prediction_looks_up_operation_in_snapshot(tmp_path):
         assert response.json()["error"]["code"] == "operation_not_found"
         found = client.post("/api/v1/predict", json={"operation_id": "10"})
         assert found.status_code == 503
-        assert found.json()["error"]["code"] == "model_unavailable"
+        assert found.json()["error"]["code"] == "dataset_unavailable"
 
 
 @pytest.mark.parametrize(
@@ -232,7 +232,8 @@ def test_bundle_load_failure_keeps_api_available(tmp_path, monkeypatch, manifest
     pytest.importorskip("catboost")
 
     snapshot_path = tmp_path / "operations.json"
-    write_snapshot(snapshot_path)
+    snapshot = write_snapshot(snapshot_path, ids=("10",))
+    snapshot["items"][0].update(customer_id="1", terminal_id="1")
     bundle_path = tmp_path / "bundle"
     bundle_path.mkdir()
     if manifest is not None:
@@ -243,6 +244,8 @@ def test_bundle_load_failure_keeps_api_available(tmp_path, monkeypatch, manifest
         "10,2026-01-01 10:00:00,0,1,1,0\n",
         encoding="utf-8",
     )
+    snapshot["dataset_version"] = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
     monkeypatch.setenv("HISTORY_CSV_PATH", str(csv_path))
     monkeypatch.setenv("CATBOOST_BUNDLE_PATH", str(bundle_path))
 
@@ -316,3 +319,28 @@ def test_loaded_bundle_serves_scores_and_reports_ready(
             assert result.feature_schema_version == manifest["feature_schema_version"]
             assert result.request_id == response.headers["X-Request-ID"]
             assert result.explanation.shap.status == "unavailable"
+
+
+def test_missing_ml_import_keeps_health_available_without_ml_fixture(tmp_path, monkeypatch):
+    import builtins
+
+    path = tmp_path / "snapshot.json"
+    write_snapshot(path)
+    csv_path = tmp_path / "history.csv"
+    csv_path.write_text("placeholder", encoding="utf-8")
+    monkeypatch.setenv("HISTORY_CSV_PATH", str(csv_path))
+    monkeypatch.setenv("CATBOOST_BUNDLE_PATH", str(tmp_path / "bundle"))
+    original_import = builtins.__import__
+
+    def without_optional_ml(name, *args, **kwargs):
+        if name == "numpy":
+            raise ImportError("ML extra is not installed")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_optional_ml)
+    with TestClient(create_app(snapshot_path=str(path))) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/readyz").json()["reason"] == "model_unavailable"
+        response = client.post("/api/v1/predict", json={"operation_id": "10"})
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "model_unavailable"

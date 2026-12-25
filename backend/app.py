@@ -1,5 +1,6 @@
 """Operational API and baseline inference."""
 
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,20 +13,25 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 
 from backend.errors import (
     error_response,
+    http_error_handler,
     internal_error_handler,
     request_id,
     validation_error_handler,
 )
 from backend.operations import SnapshotCache
+from backend.runtime import DatasetUnavailable, load_catboost_runtime
 from backend.schemas import (
     ErrorResponse,
     OperationsResponse,
     PredictionRequest,
     PredictionResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Health(BaseModel):
@@ -41,6 +47,8 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
         path = snapshot_path if snapshot_path is not None else os.getenv("OPERATIONS_SNAPSHOT_PATH")
         application.state.operations = await run_in_threadpool(SnapshotCache.load, path)
         application.state.history = None
+        application.state.bundle = None
+        application.state.bundle_error = "dataset_unavailable"
 
         csv_path = os.getenv("HISTORY_CSV_PATH")
         bundle_path = os.getenv("CATBOOST_BUNDLE_PATH")
@@ -52,6 +60,7 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
                     load_catboost_runtime,
                     Path(csv_path),
                     Path(bundle_path),
+                    snapshot,
                 )
 
                 if bundle.dataset_version != snapshot.dataset_version:
@@ -59,10 +68,24 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
 
                 application.state.history = history
                 application.state.bundle = bundle
+            except DatasetUnavailable as error:
+                application.state.operations = SnapshotCache()
+                logger.error(
+                    "Inference startup rejected: category=dataset type=%s", type(error).__name__
+                )
+            except ImportError as error:
+                application.state.bundle_error = "model_unavailable"
+                logger.error(
+                    "Inference startup rejected: category=dependencies type=%s",
+                    type(error).__name__,
+                )
             except OSError:
                 application.state.bundle_error = "model_unavailable"
             except (ValueError, KeyError, TypeError, OverflowError):
                 application.state.bundle_error = "model_incompatible"
+                logger.error("Inference startup rejected: category=model")
+        elif csv_path and snapshot is not None:
+            application.state.bundle_error = "model_unavailable"
         try:
             yield
         finally:
@@ -77,9 +100,10 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
     application.state.operations = SnapshotCache()
     application.state.bundle = None
     application.state.history = None
-    application.state.bundle_error = "model_unavailable"
+    application.state.bundle_error = "dataset_unavailable"
     application.add_exception_handler(RequestValidationError, validation_error_handler)
     application.add_exception_handler(Exception, internal_error_handler)
+    application.add_exception_handler(HTTPException, http_error_handler)
 
     @application.middleware("http")
     async def identify_request(request: Request, call_next):
@@ -88,6 +112,12 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
         response.headers["X-Request-ID"] = identifier
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        logger.info(
+            "HTTP request_id=%s method=%s status=%s",
+            identifier,
+            request.method,
+            response.status_code,
+        )
         return response
 
     @application.get("/healthz", response_model=Health, tags=["operations"])
@@ -106,7 +136,7 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
             return JSONResponse(content={"status": "ready"})
         return JSONResponse(
             status_code=503,
-            content={"status": "not_ready", "reason": "model_not_implemented"},
+            content={"status": "not_ready", "reason": request.app.state.bundle_error},
         )
 
     @application.get("/api/v1/metrics", tags=["dashboard"], status_code=503)
@@ -198,11 +228,11 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
                 },
             )
         code = request.app.state.bundle_error
-        message = (
-            "Бандл модели повреждён или несовместим с данными"
-            if code == "model_incompatible"
-            else "Модель пока недоступна"
-        )
+        message = {
+            "dataset_unavailable": "Данные операций пока недоступны",
+            "model_incompatible": "Бандл модели повреждён или несовместим с данными",
+            "model_unavailable": "Модель пока недоступна",
+        }[code]
         return error_response(
             request,
             status_code=503,
@@ -215,24 +245,6 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
         "/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="dashboard"
     )
     return application
-
-
-def load_catboost_runtime(csv_path: Path, bundle_path: Path):
-    import pandas as pd
-
-    from antifraud.models.baseline_bundle import sha256_file
-    from antifraud.models.historical_catboost_bundle import (
-        load_historical_catboost_bundle,
-    )
-
-    dataset_version = sha256_file(csv_path)
-    history = pd.read_csv(csv_path, parse_dates=["TX_DATETIME"])
-    bundle = load_historical_catboost_bundle(
-        bundle_path,
-        dataset_version=dataset_version,
-    )
-
-    return history, bundle
 
 
 app = create_app()

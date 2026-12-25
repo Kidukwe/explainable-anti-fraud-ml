@@ -1,12 +1,16 @@
 """Единый формат ошибок API без раскрытия исходных данных и внутренних исключений."""
 
+import logging
 from uuid import uuid4
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from backend.schemas import ErrorDetail, ErrorResponse, FieldError
+
+logger = logging.getLogger(__name__)
 
 
 def request_id(request: Request) -> str:
@@ -25,6 +29,9 @@ def error_response(
     message: str,
     details: list[FieldError] | None = None,
 ) -> JSONResponse:
+    logger.warning(
+        "API error request_id=%s status=%s code=%s", request_id(request), status_code, code
+    )
     body = ErrorResponse(
         request_id=request_id(request),
         error=ErrorDetail(code=code, message=message, details=details),
@@ -68,9 +75,21 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 
 async def internal_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.error(
+        "Unhandled API error request_id=%s type=%s", request_id(request), type(exc).__name__
+    )
     return error_response(
         request,
         status_code=500,
         code="internal_error",
         message="Не удалось выполнить запрос",
+    )
+
+
+async def http_error_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    return error_response(
+        request,
+        status_code=exc.status_code,
+        code="invalid_request" if exc.status_code == 400 else "http_error",
+        message="Некорректный запрос" if exc.status_code == 400 else "HTTP-запрос не выполнен",
     )

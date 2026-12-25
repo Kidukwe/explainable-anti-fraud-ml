@@ -6,6 +6,12 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def isolated_runtime_environment(monkeypatch):
+    for name in ("OPERATIONS_SNAPSHOT_PATH", "HISTORY_CSV_PATH", "CATBOOST_BUNDLE_PATH"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def historical_bundle_directory(tmp_path: Path) -> Path:
     np = pytest.importorskip("numpy")
@@ -56,6 +62,7 @@ def historical_bundle_directory(tmp_path: Path) -> Path:
         "positive_class": 1,
         "threshold": 0.5,
         "decision_rule": DECISION_RULE,
+        "label_delay_days": 7,
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return tmp_path
