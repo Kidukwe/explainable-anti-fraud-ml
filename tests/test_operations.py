@@ -36,5 +36,22 @@ def test_dashboard_assets_and_api_docs_are_routed_separately() -> None:
     assert "/healthz" in client.get("/openapi.json").json()["paths"]
 
 
-def test_unimplemented_prediction_is_not_a_fake_success() -> None:
-    assert client.post("/api/v1/predict", json={}).status_code == 405
+def test_prediction_rejects_missing_operation_id() -> None:
+    response = client.post("/api/v1/predict", json={})
+
+    assert response.status_code == 422
+
+
+def test_prediction_returns_503_without_model() -> None:
+    response = client.post(
+        "/api/v1/predict",
+        json={"operation_id": "456"},
+    )
+
+    assert response.status_code == 503
+
+    body = response.json()
+    assert body["error"]["code"] == "model_unavailable"
+    assert isinstance(body["request_id"], str)
+    assert body["request_id"]
+    assert "score" not in body
