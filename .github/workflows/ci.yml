@@ -41,6 +41,19 @@ jobs:
         run: docker compose down
 
 
+  ml-integration:
+    name: Backend with ML dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.4"
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --frozen --extra ml
+      - run: uv run --frozen --extra ml pytest
+
   frontend:
     name: Frontend tests and build
     runs-on: ubuntu-latest

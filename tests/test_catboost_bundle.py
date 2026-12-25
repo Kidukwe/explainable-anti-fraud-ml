@@ -71,3 +71,46 @@ def test_bundle_rejects_modified_model(catboost_bundle_directory: Path) -> None:
     (catboost_bundle_directory / "model.cbm").write_bytes(b"invalid")
     with pytest.raises(ValueError, match="SHA-256"):
         load_catboost_bundle(catboost_bundle_directory, dataset_version="test-dataset")
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_historical_experiment_rejects_invalid_control_bundle(
+    catboost_bundle_directory: Path, missing: bool
+) -> None:
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("sklearn")
+    from antifraud.models.train_historical_catboost import _check_control_references
+
+    model_path = catboost_bundle_directory / "model.cbm"
+    metrics = {
+        "rows": 4,
+        "fraud": 2,
+        "k": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "tn": 2,
+        "average_precision": 1.0,
+    }
+    (catboost_bundle_directory / "metrics.json").write_text(
+        json.dumps({name: {"catboost": metrics} for name in ("validation", "test")})
+    )
+    args = (
+        None,
+        catboost_bundle_directory,
+        "test-dataset",
+        pd.DataFrame(),
+        pd.DataFrame(),
+        {name: metrics for name in ("validation", "test")},
+    )
+    assert _check_control_references(*args)["control_catboost"]["model_version"] == "test-catboost"
+    if missing:
+        model_path.unlink()
+        error = FileNotFoundError
+        message = "model.cbm"
+    else:
+        model_path.write_bytes(b"invalid")
+        error = ValueError
+        message = "Model SHA-256 mismatch"
+    with pytest.raises(error, match=message):
+        _check_control_references(*args)
