@@ -79,3 +79,24 @@ def test_verifier_actually_requests_all_five_operations(tmp_path, controls, monk
     assert ids == [str(i) for i in range(5)]
     assert "Проверено контрольных операций: 5" in capsys.readouterr().out
     assert len(load_controls(tmp_path / "verification.json").examples) == 5
+
+
+@pytest.mark.parametrize("tolerance", [1, 0.465, 1e-11, 0, -1, float("nan"), float("inf")])
+def test_tolerance_cannot_weaken_contract(tmp_path, controls, monkeypatch, tolerance):
+    controls["score_absolute_tolerance"] = tolerance
+    (tmp_path / "verification.json").write_text(json.dumps(controls), encoding="utf-8")
+
+    def no_network(*args, **kwargs):
+        pytest.fail("Unsafe tolerance must be rejected before issuing HTTP requests")
+
+    monkeypatch.setattr("backend.verification.urlopen", no_network)
+    with pytest.raises(ValidationError):
+        check_api(tmp_path, "http://unused.test")
+
+
+@pytest.mark.parametrize("tolerance", [1e-12, 1e-13])
+def test_documented_or_stricter_tolerance_is_accepted(tmp_path, controls, tolerance):
+    controls["score_absolute_tolerance"] = tolerance
+    path = tmp_path / "verification.json"
+    path.write_text(json.dumps(controls), encoding="utf-8")
+    assert load_controls(path).score_absolute_tolerance == tolerance

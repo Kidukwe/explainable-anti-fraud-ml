@@ -191,7 +191,7 @@ def test_unexpected_error_is_sanitized(tmp_path):
 def test_openapi_documents_actual_error_shapes(client):
     paths = client.get("/openapi.json").json()["paths"]
     predict = paths["/api/v1/predict"]["post"]
-    for status in ("422", "503", "500"):
+    for status in ("400", "422", "503", "500"):
         schema = predict["responses"][status]["content"]["application/json"]["schema"]
         assert schema["$ref"].endswith("/ErrorResponse")
     assert "503" in paths["/api/v1/operations"]["get"]["responses"]
@@ -325,15 +325,22 @@ def test_missing_ml_import_keeps_health_available_without_ml_fixture(tmp_path, m
     import builtins
 
     path = tmp_path / "snapshot.json"
-    write_snapshot(path)
+    snapshot = write_snapshot(path, ids=("10",))
     csv_path = tmp_path / "history.csv"
-    csv_path.write_text("placeholder", encoding="utf-8")
+    csv_path.write_text(
+        "TRANSACTION_ID,TX_DATETIME,TX_AMOUNT,CUSTOMER_ID,TERMINAL_ID,TX_FRAUD\n"
+        "10,2026-01-01 10:00:00,0,1,1,0\n",
+        encoding="utf-8",
+    )
+    snapshot["dataset_version"] = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    snapshot["items"][0].update(customer_id="1", terminal_id="1")
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
     monkeypatch.setenv("HISTORY_CSV_PATH", str(csv_path))
     monkeypatch.setenv("CATBOOST_BUNDLE_PATH", str(tmp_path / "bundle"))
     original_import = builtins.__import__
 
     def without_optional_ml(name, *args, **kwargs):
-        if name == "numpy":
+        if name == "pandas":
             raise ImportError("ML extra is not installed")
         return original_import(name, *args, **kwargs)
 

@@ -1,10 +1,10 @@
 import argparse
 import csv
 import json
-from datetime import datetime
 from pathlib import Path
 
 from antifraud.models.baseline_bundle import sha256_file
+from backend.csv_data import parse_operation_row
 from backend.operations import OperationSnapshot
 from backend.verification import load_controls
 
@@ -35,16 +35,7 @@ def build_snapshot_items(csv_path: Path, operation_ids: list[str]) -> list[dict[
     if len(found_ids) != len(rows):
         raise ValueError("В CSV повторяются ID контрольных операций")
 
-    return [
-        {
-            "operation_id": row["TRANSACTION_ID"],
-            "event_time": datetime.fromisoformat(row["TX_DATETIME"]).isoformat(timespec="seconds"),
-            "amount": float(row["TX_AMOUNT"]),
-            "customer_id": row["CUSTOMER_ID"],
-            "terminal_id": row["TERMINAL_ID"],
-        }
-        for row in rows
-    ]
+    return [parse_operation_row(row) for row in rows]
 
 
 def build_verification_snapshot(csv_path: Path, bundle_path: Path, output_path: Path) -> None:

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from backend.csv_data import DatasetUnavailable, validate_snapshot_csv
 from backend.errors import (
     error_response,
     http_error_handler,
@@ -23,7 +24,7 @@ from backend.errors import (
     validation_error_handler,
 )
 from backend.operations import SnapshotCache
-from backend.runtime import DatasetUnavailable, load_catboost_runtime
+from backend.runtime import load_catboost_runtime
 from backend.schemas import (
     ErrorResponse,
     OperationsResponse,
@@ -54,38 +55,36 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
         bundle_path = os.getenv("CATBOOST_BUNDLE_PATH")
         snapshot = application.state.operations.snapshot
 
-        if csv_path and bundle_path and snapshot is not None:
+        if csv_path and snapshot is not None:
             try:
-                history, bundle = await run_in_threadpool(
-                    load_catboost_runtime,
-                    Path(csv_path),
-                    Path(bundle_path),
-                    snapshot,
+                dataset_version = await run_in_threadpool(
+                    validate_snapshot_csv, Path(csv_path), snapshot
                 )
-
-                if bundle.dataset_version != snapshot.dataset_version:
-                    raise ValueError("Snapshot и модель относятся к разным CSV")
-
-                application.state.history = history
-                application.state.bundle = bundle
             except DatasetUnavailable as error:
                 application.state.operations = SnapshotCache()
                 logger.error(
                     "Inference startup rejected: category=dataset type=%s", type(error).__name__
                 )
-            except ImportError as error:
+            else:
                 application.state.bundle_error = "model_unavailable"
-                logger.error(
-                    "Inference startup rejected: category=dependencies type=%s",
-                    type(error).__name__,
-                )
-            except OSError:
-                application.state.bundle_error = "model_unavailable"
-            except (ValueError, KeyError, TypeError, OverflowError):
-                application.state.bundle_error = "model_incompatible"
-                logger.error("Inference startup rejected: category=model")
-        elif csv_path and snapshot is not None:
-            application.state.bundle_error = "model_unavailable"
+                if bundle_path:
+                    try:
+                        history, bundle = await run_in_threadpool(
+                            load_catboost_runtime,
+                            Path(csv_path),
+                            Path(bundle_path),
+                            dataset_version=dataset_version,
+                        )
+                        application.state.history = history
+                        application.state.bundle = bundle
+                    except (ImportError, OSError) as error:
+                        logger.error(
+                            "Inference startup rejected: category=model_unavailable type=%s",
+                            type(error).__name__,
+                        )
+                    except (ValueError, KeyError, TypeError, OverflowError):
+                        application.state.bundle_error = "model_incompatible"
+                        logger.error("Inference startup rejected: category=model")
         try:
             yield
         finally:
@@ -184,6 +183,7 @@ def create_app(*, snapshot_path: str | None = None) -> FastAPI:
             "Пока модель недоступна, остальные запросы с корректным телом получают 503."
         ),
         responses={
+            400: {"model": ErrorResponse},
             422: {"model": ErrorResponse},
             503: {"model": ErrorResponse},
             500: {"model": ErrorResponse},

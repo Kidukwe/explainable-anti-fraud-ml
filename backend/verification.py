@@ -15,7 +15,7 @@ class ControlExample(BaseModel):
 
 class VerificationControls(BaseModel):
     examples: list[ControlExample] = Field(min_length=5, max_length=5)
-    score_absolute_tolerance: float = Field(strict=True, gt=0, allow_inf_nan=False)
+    score_absolute_tolerance: float = Field(strict=True, gt=0, le=1e-12, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def unique_ids(self):
