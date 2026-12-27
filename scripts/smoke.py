@@ -9,7 +9,7 @@ from urllib.request import urlopen
 def check(base_url: str) -> None:
     expectations = {
         "/healthz": (200, {"status": "ok", "service": "antifraud"}),
-        "/readyz": (503, {"status": "not_ready", "reason": "model_not_implemented"}),
+        "/readyz": (503, {"status": "not_ready", "reason": "dataset_unavailable"}),
         "/api/v1/metrics": (
             503,
             {"status": "not_available", "metrics": None, "reason": "evaluation_not_run"},

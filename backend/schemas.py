@@ -179,7 +179,7 @@ class OperationSummary(BaseModel):
         min_length=1
     )
     event_time: str
-    amount: float = Field(ge=0, allow_inf_nan=False)
+    amount: float = Field(strict=True, ge=0, allow_inf_nan=False)
     customer_id: Annotated[str, StringConstraints(strip_whitespace=True, strict=True)] = Field(
         min_length=1
     )
