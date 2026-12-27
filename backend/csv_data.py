@@ -5,6 +5,7 @@ import hashlib
 import math
 import re
 from datetime import datetime
+from decimal import Decimal, DecimalException
 from pathlib import Path
 
 from backend.operations import OperationSnapshot
@@ -33,6 +34,23 @@ def parse_amount(value: str) -> float:
     return number
 
 
+def parse_binary_label(value: str) -> int:
+    if not isinstance(value, str):
+        raise ValueError("CSV labels must be binary numbers")
+    value = value.strip()
+    if value in ("0", "1"):
+        return int(value)
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value):
+        raise ValueError("CSV labels must be binary numbers")
+    try:
+        number = Decimal(value)
+    except DecimalException as error:
+        raise ValueError("CSV label cannot be parsed") from error
+    if number not in (0, 1):
+        raise ValueError("CSV labels must be exactly zero or one")
+    return int(number)
+
+
 def parse_operation_row(row: dict[str, str]) -> dict[str, str | float]:
     for name in ("TRANSACTION_ID", "CUSTOMER_ID", "TERMINAL_ID"):
         value = row[name]
@@ -44,8 +62,7 @@ def parse_operation_row(row: dict[str, str]) -> dict[str, str | float]:
     timestamp = datetime.fromisoformat(raw_time)
     if not datetime(1677, 9, 21, 0, 12, 44) <= timestamp <= datetime(2262, 4, 11, 23, 47, 16):
         raise ValueError("CSV timestamp is outside the runtime nanosecond range")
-    if float(row["TX_FRAUD"]) not in (0, 1):
-        raise ValueError("CSV labels must be binary")
+    parse_binary_label(row["TX_FRAUD"])
     return {
         "operation_id": row["TRANSACTION_ID"],
         "event_time": timestamp.isoformat(timespec="seconds"),

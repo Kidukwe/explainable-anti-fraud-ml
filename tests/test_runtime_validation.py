@@ -88,6 +88,7 @@ def test_snapshot_must_match_every_csv_field(runtime_inputs, field, value):
         (",20,10,20,1", ",NaN,10,20,1"),
         (",TX_FRAUD", ",OTHER_LABEL"),
         (",20,1\n", ",20,2\n"),
+        (",20,1\n", ",20,0_0\n"),
         ("2,2018", "2.5,2018"),
         (",20,10,20,1", ",20,1.5,20,1"),
     ],

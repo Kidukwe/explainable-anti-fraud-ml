@@ -10,9 +10,11 @@ def load_catboost_runtime(csv_path: Path, bundle_path: Path, *, dataset_version:
 
     from antifraud.features.historical import DEFAULT_LABEL_DELAY_DAYS
     from antifraud.models.historical_catboost_bundle import load_historical_catboost_bundle
-    from backend.csv_data import parse_amount
+    from backend.csv_data import parse_amount, parse_binary_label
 
-    history = pd.read_csv(csv_path, converters={"TX_AMOUNT": parse_amount})
+    history = pd.read_csv(
+        csv_path, converters={"TX_AMOUNT": parse_amount, "TX_FRAUD": parse_binary_label}
+    )
     history["TX_DATETIME"] = pd.to_datetime(history["TX_DATETIME"], format="mixed", errors="raise")
 
     manifest = json.loads((bundle_path / "manifest.json").read_text(encoding="utf-8"))

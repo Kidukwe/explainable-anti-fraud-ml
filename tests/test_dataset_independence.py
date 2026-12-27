@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.csv_data import parse_amount
+from backend.csv_data import parse_amount, parse_binary_label
 
 
 @pytest.fixture
@@ -144,4 +144,39 @@ def test_model_runtime_preserves_builder_amount_precision(
     with TestClient(app) as client:
         assert client.get("/readyz").status_code == 200
         assert app.state.history["TX_AMOUNT"].tolist() == [parse_amount(amount)] * 5
+        assert client.post("/api/v1/predict", json={"operation_id": "0"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "label", ["0_0", "0_1", "١", "1e-400", "1.00000000000000001", "1e99999999999999999999999"]
+)
+def test_nonbinary_or_nonstandard_labels_are_rejected_before_model(dataset_inputs, label):
+    csv_path, bundle_path, path = dataset_inputs
+    build_snapshot(csv_path, bundle_path, path)
+    csv_path.write_text(csv_path.read_text().replace(",20,0\n", f",20,{label}\n"), encoding="utf-8")
+    snapshot = json.loads(path.read_text())
+    snapshot["dataset_version"] = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    with TestClient(create_app()) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/api/v1/operations").status_code == 503
+        assert client.get("/readyz").json()["reason"] == "dataset_unavailable"
+
+
+@pytest.mark.parametrize("label", ["0.0", "1e0"])
+def test_valid_label_notation_is_consistent_in_model_runtime(
+    dataset_inputs, monkeypatch, historical_bundle_directory, label
+):
+    csv_path, bundle_path, path = dataset_inputs
+    csv_path.write_text(csv_path.read_text().replace(",20,0\n", f",20,{label}\n"), encoding="utf-8")
+    build_snapshot(csv_path, bundle_path, path)
+    manifest_path = historical_bundle_directory / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["dataset_version"] = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("CATBOOST_BUNDLE_PATH", str(historical_bundle_directory))
+    application = create_app()
+    with TestClient(application) as client:
+        assert client.get("/readyz").status_code == 200
+        assert application.state.history["TX_FRAUD"].tolist() == [parse_binary_label(label)] * 5
         assert client.post("/api/v1/predict", json={"operation_id": "0"}).status_code == 200
